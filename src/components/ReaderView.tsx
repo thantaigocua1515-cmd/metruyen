@@ -1,9 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { fetchChapterContent } from '../lib/novelApi';
 import type { ApiSourceRow, ChapterMeta, NovelSummary } from '../lib/novelApi';
 import { getSyncedChapter } from '../lib/library';
 import { getSupabase } from '../lib/supabase';
 import { bumpStat } from '../lib/gamification';
+import {
+  GEMINI_MODELS,
+  getGeminiModelLabel,
+  getPreferredGeminiModel,
+  setPreferredGeminiModel,
+} from '../lib/translate';
+import type { GeminiModelOption } from '../lib/translate';
+import { retranslateChapterOnServer, scanServerGeminiModels } from '../lib/retranslate';
 import { useChrome } from '../context/ChromeContext';
 import { useTemplate } from '../context/TemplateContext';
 
@@ -33,6 +42,203 @@ function ContentBody({ text }: { text: string }) {
         <p key={i}>{p}</p>
       ))}
     </>
+  );
+}
+
+/**
+ * Nút "Dịch lại" ở đầu mỗi chương: người đọc đã đăng nhập có thể yêu cầu
+ * máy chủ (Edge Function retranslate-chapter) lấy bản gốc tiếng Trung,
+ * dịch lại bằng Gemini (chọn model / quét model trực tiếp từ API) rồi
+ * lưu bản dịch mới vào database cho mọi người cùng đọc.
+ */
+function RetranslateBox({
+  novelKey,
+  chapterNumber,
+  title,
+  userId,
+  onDone,
+}: {
+  novelKey: string;
+  chapterNumber: number;
+  title: string;
+  userId: string | null;
+  onDone: (content: string, newTitle: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [models, setModels] = useState<GeminiModelOption[]>(GEMINI_MODELS);
+  const [model, setModel] = useState<string>(() => getPreferredGeminiModel());
+  const [scanning, setScanning] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<{ kind: 'ok' | 'err' | 'info'; text: string } | null>(null);
+
+  const pickModel = (id: string) => {
+    setModel(id);
+    setPreferredGeminiModel(id);
+  };
+
+  const doScan = async () => {
+    setScanning(true);
+    setStatus(null);
+    try {
+      const list = await scanServerGeminiModels();
+      setModels(list);
+      if (!list.some((m) => m.id === model)) pickModel('auto');
+      const live = list.filter((m) => m.badge === 'API Live').length;
+      setStatus({
+        kind: 'info',
+        text: `Đã quét trực tiếp từ API: ${list.length} model khả dụng${live ? ` (có ${live} model mới từ API Live)` : ''}.`,
+      });
+    } catch (e) {
+      setStatus({ kind: 'err', text: e instanceof Error ? e.message : 'Quét model thất bại.' });
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const doTranslate = async () => {
+    setBusy(true);
+    setStatus({
+      kind: 'info',
+      text: 'Đang dịch lại trên máy chủ… thường mất khoảng 30–90 giây, đừng đóng trang nhé.',
+    });
+    try {
+      const r = await retranslateChapterOnServer({ novelKey, chapterNumber, model, title });
+      onDone(r.content, r.title);
+      setStatus({
+        kind: 'ok',
+        text: `Đã dịch lại bằng ${getGeminiModelLabel(r.modelUsed)} và lưu vào hệ thống — người đọc sau sẽ thấy bản dịch mới này.`,
+      });
+    } catch (e) {
+      setStatus({ kind: 'err', text: e instanceof Error ? e.message : 'Dịch lại thất bại.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const chipCls =
+    'cursor-pointer rounded-full border px-3 py-1 text-xs font-semibold transition hover:opacity-80';
+  const chipStyle = {
+    borderColor: 'var(--border)',
+    background: 'var(--card-bg)',
+    color: 'var(--muted)',
+  } as const;
+
+  if (!open) {
+    return (
+      <div className="mb-4 flex justify-end" data-no-chrome-toggle>
+        <button type="button" onClick={() => setOpen(true)} className={chipCls} style={chipStyle} title="Dịch lại chương này bằng Gemini trên máy chủ">
+          🌐 Dịch lại
+        </button>
+      </div>
+    );
+  }
+
+  const selected = models.find((m) => m.id === model);
+
+  return (
+    <div
+      className="mb-5 rounded-2xl border p-4"
+      style={{ borderColor: 'var(--border)', background: 'var(--page-bg)' }}
+      data-no-chrome-toggle
+    >
+      <div className="mb-2 flex items-center justify-between gap-3">
+        <p className="text-sm font-bold" style={{ color: 'var(--ink)' }}>
+          🌐 Dịch lại chương {chapterNumber}
+        </p>
+        <button
+          type="button"
+          onClick={() => setOpen(false)}
+          className="cursor-pointer rounded-lg px-2 py-0.5 text-sm transition hover:opacity-70"
+          style={{ color: 'var(--muted)' }}
+          title="Đóng"
+        >
+          ✕
+        </button>
+      </div>
+
+      {!userId ? (
+        <p className="text-sm" style={{ color: 'var(--muted)' }}>
+          Bạn cần{' '}
+          <Link to="/auth" className="font-semibold underline" style={{ color: 'var(--brand)' }}>
+            đăng nhập
+          </Link>{' '}
+          để dịch lại chương. Bản dịch mới sẽ được lưu vào hệ thống cho mọi người cùng đọc.
+        </p>
+      ) : (
+        <>
+          <label className="mb-1 block text-xs font-semibold" style={{ color: 'var(--muted)' }}>
+            Model Gemini (dịch bằng API key trên máy chủ)
+          </label>
+          <div className="flex flex-wrap items-stretch gap-2">
+            <select
+              value={model}
+              onChange={(e) => pickModel(e.target.value)}
+              disabled={busy || scanning}
+              className="min-w-0 flex-1 cursor-pointer rounded-lg border px-2.5 py-2 text-sm outline-none"
+              style={{ borderColor: 'var(--border)', background: 'var(--card-bg)', color: 'var(--ink)' }}
+            >
+              {models.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name} · {m.badge}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={() => void doScan()}
+              disabled={busy || scanning}
+              className="cursor-pointer rounded-lg border px-3 py-2 text-xs font-semibold transition hover:opacity-80 disabled:opacity-50"
+              style={{ borderColor: 'var(--border)', background: 'var(--card-bg)', color: 'var(--ink)' }}
+              title="Quét danh sách model trực tiếp từ Gemini API bằng key trên máy chủ"
+            >
+              {scanning ? 'Đang quét…' : '🔄 Quét model từ API'}
+            </button>
+          </div>
+          {selected?.desc && (
+            <p className="mt-1.5 text-xs" style={{ color: 'var(--muted)' }}>
+              {selected.desc}
+            </p>
+          )}
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => void doTranslate()}
+              disabled={busy || scanning}
+              className="cursor-pointer rounded-lg px-4 py-2 text-sm font-semibold transition hover:opacity-85 disabled:opacity-50"
+              style={{ background: 'var(--ink)', color: 'var(--page-bg)' }}
+            >
+              {busy ? 'Đang dịch…' : 'Dịch lại ngay'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              disabled={busy}
+              className="cursor-pointer rounded-lg border px-4 py-2 text-sm font-semibold transition hover:opacity-80 disabled:opacity-50"
+              style={{ borderColor: 'var(--border)', background: 'var(--card-bg)', color: 'var(--ink)' }}
+            >
+              Đóng
+            </button>
+          </div>
+        </>
+      )}
+
+      {status && (
+        <p
+          className="mt-3 text-sm"
+          style={{
+            color:
+              status.kind === 'err'
+                ? '#dc2626'
+                : status.kind === 'ok'
+                  ? '#16a34a'
+                  : 'var(--muted)',
+          }}
+        >
+          {status.kind === 'ok' ? '✅ ' : status.kind === 'err' ? '❌ ' : '⏳ '}
+          {status.text}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -92,7 +298,7 @@ export default function ReaderView({ source, novel, chapters, startChapter, user
     const dt = Date.now() - start.t;
     if (dx > 12 || dy > 12 || dt > 350) return;
     const el = e.target as HTMLElement | null;
-    if (el?.closest('a, button, input, select, textarea, [role="button"]')) return;
+    if (el?.closest('a, button, input, select, textarea, [role="button"], [data-no-chrome-toggle]')) return;
     setShowHint(false);
     toggleChrome();
   };
@@ -286,6 +492,19 @@ export default function ReaderView({ source, novel, chapters, startChapter, user
               </h2>
               <span className="h-px flex-1" style={{ background: 'var(--border)' }} />
             </div>
+            <RetranslateBox
+              novelKey={`${source.id}:${novel.id}`}
+              chapterNumber={b.num}
+              title={b.title}
+              userId={userId}
+              onDone={(content, newTitle) =>
+                setBlocks((prev) =>
+                  prev.map((x) =>
+                    x.num === b.num ? { ...x, content, title: newTitle || x.title } : x,
+                  ),
+                )
+              }
+            />
             <div
               className="chapter-content"
               style={{ fontSize: `${fontSize}px`, color: 'var(--ink)' }}
