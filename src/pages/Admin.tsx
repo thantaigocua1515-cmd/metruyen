@@ -2096,7 +2096,8 @@ function GeminiTab() {
               onClick={() => void handleTestTranslateModel()}
               disabled={
                 testingModel ||
-                (selectedModel !== 'scode' && keys.filter((k) => k.is_active).length === 0)
+                (!(selectedModel === 'scode' && models.some((m) => m.id === 'scode')) &&
+                  keys.filter((k) => k.is_active).length === 0)
               }
               className={btnPrimary}
             >

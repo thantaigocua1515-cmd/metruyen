@@ -369,7 +369,12 @@ export async function translateText(
 ): Promise<string> {
   const src = text.trim();
   if (!src) throw new Error('Chưa có nội dung để dịch.');
-  const chosen = (opts?.model?.trim() || getPreferredGeminiModel()).trim();
+  let chosen = (opts?.model?.trim() || getPreferredGeminiModel()).trim();
+  if (chosen === SCODE_MODEL_ID) {
+    // Lựa chọn 'scode' có thể còn lưu trong trình duyệt sau khi admin tắt/xoá cấu hình
+    const cfg = await getScodeConfig();
+    if (!cfg?.enabled || !cfg.api_key.trim()) chosen = 'auto';
+  }
   const useScode = chosen === SCODE_MODEL_ID;
   const keys = await getActiveKeys();
   if (keys.length === 0 && !useScode) {
