@@ -33,6 +33,9 @@ export async function getScodeConfig(): Promise<ScodeConfig | null> {
 }
 
 export async function saveScodeConfig(cfg: ScodeConfig): Promise<void> {
+  if (cfg.base_url.trim() && !/^https:\/\//i.test(cfg.base_url.trim())) {
+    throw new Error('Base URL phải bắt đầu bằng https://');
+  }
   const { error } = await getSupabase()
     .from('scode_config')
     .upsert(

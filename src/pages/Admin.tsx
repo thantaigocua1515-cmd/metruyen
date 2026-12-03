@@ -2094,7 +2094,10 @@ function GeminiTab() {
             </button>
             <button
               onClick={() => void handleTestTranslateModel()}
-              disabled={testingModel || keys.filter((k) => k.is_active).length === 0}
+              disabled={
+                testingModel ||
+                (selectedModel !== 'scode' && keys.filter((k) => k.is_active).length === 0)
+              }
               className={btnPrimary}
             >
               {testingModel ? '⏳ Đang dịch thử...' : '🧪 Dịch thử 1 câu'}

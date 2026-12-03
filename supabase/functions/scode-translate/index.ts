@@ -54,12 +54,13 @@ async function getConfig(sb: Supa): Promise<ScodeConfig> {
 }
 
 interface ChatResponse {
-  choices?: { message?: { content?: string } }[];
+  choices?: { message?: { content?: string }; finish_reason?: string }[];
   error?: { message?: string } | string;
 }
 
 async function chat(cfg: ScodeConfig, system: string, user: string): Promise<string> {
   const base = (cfg.base_url.trim() || 'https://scode.pw/v1').replace(/\/+$/, '');
+  if (!/^https:\/\//i.test(base)) throw new Error('Base URL scode phải bắt đầu bằng https://');
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
   try {
@@ -93,6 +94,9 @@ async function chat(cfg: ScodeConfig, system: string, user: string): Promise<str
     }
     const text = json.choices?.[0]?.message?.content?.trim() ?? '';
     if (!text) throw new Error('scode.pw trả về rỗng.');
+    if (json.choices?.[0]?.finish_reason === 'length') {
+      throw new Error('scode.pw trả bản dịch bị cắt cụt (vượt giới hạn độ dài).');
+    }
     return text;
   } catch (e) {
     if (e instanceof Error && e.name === 'AbortError') {

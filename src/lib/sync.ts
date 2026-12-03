@@ -43,6 +43,7 @@ async function fetchChapterFull(
       } else if (json && typeof json === 'object') {
         const d = ((json as { data?: unknown }).data ?? json) as Record<string, unknown>;
         if (typeof d.title === 'string' && d.title.trim()) title = d.title.trim();
+        content = '';
         for (const k of ['content', 'text', 'body', 'contentHtml', 'html']) {
           if (typeof d[k] === 'string' && (d[k] as string).trim()) {
             content = d[k] as string;
