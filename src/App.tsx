@@ -1,4 +1,5 @@
 import { HashRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { Suspense, lazy } from 'react';
 import type { ReactNode } from 'react';
 import { ThemeProvider } from './context/ThemeContext';
 import { TemplateProvider } from './context/TemplateContext';
@@ -13,16 +14,18 @@ import HeavenlyAnnouncement from './components/HeavenlyAnnouncement';
 import Home from './pages/Home';
 import NovelDetail from './pages/NovelDetail';
 import Reader from './pages/Reader';
-import Bookshelf from './pages/Bookshelf';
-import Profile from './pages/Profile';
-import Inventory from './components/Inventory';
-import Treasury from './components/Treasury';
-import Leaderboard from './components/Leaderboard';
-import UserProfile from './pages/UserProfile';
-import Search from './pages/Search';
-import Genres from './pages/Genres';
-import Admin from './pages/Admin';
-import Auth from './pages/Auth';
+
+// Trang ít dùng tải theo nhu cầu để gói JS trang chủ/đọc truyện nhẹ hơn
+const Bookshelf = lazy(() => import('./pages/Bookshelf'));
+const Profile = lazy(() => import('./pages/Profile'));
+const Inventory = lazy(() => import('./components/Inventory'));
+const Treasury = lazy(() => import('./components/Treasury'));
+const Leaderboard = lazy(() => import('./components/Leaderboard'));
+const UserProfile = lazy(() => import('./pages/UserProfile'));
+const Search = lazy(() => import('./pages/Search'));
+const Genres = lazy(() => import('./pages/Genres'));
+const Admin = lazy(() => import('./pages/Admin'));
+const Auth = lazy(() => import('./pages/Auth'));
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
@@ -83,6 +86,7 @@ export default function App() {
             >
               <Navbar />
               <main className="flex-1">
+                <Suspense fallback={<p className="py-16 text-center text-stone-500">Đang tải...</p>}>
                 <Routes>
                   <Route path="/" element={<Home />} />
                   <Route path="/novel/:sourceId/:novelId" element={<NovelDetail />} />
@@ -134,6 +138,7 @@ export default function App() {
                 />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>
+                </Suspense>
             </main>
             <footer
               className="border-t py-6 text-center text-xs"

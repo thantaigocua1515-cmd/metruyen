@@ -66,7 +66,11 @@ function RetranslateBox({
 }) {
   const [open, setOpen] = useState(false);
   const [models, setModels] = useState<GeminiModelOption[]>(GEMINI_MODELS);
-  const [model, setModel] = useState<string>(() => getPreferredGeminiModel());
+  const [model, setModel] = useState<string>(() => {
+    // 'scode' chỉ dùng được ở trang quản trị — người đọc dịch lại bằng Gemini
+    const m = getPreferredGeminiModel();
+    return m === 'scode' ? 'auto' : m;
+  });
   const [scanning, setScanning] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<{ kind: 'ok' | 'err' | 'info'; text: string } | null>(null);

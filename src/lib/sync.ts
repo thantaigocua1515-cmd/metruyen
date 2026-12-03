@@ -29,7 +29,7 @@ async function fetchChapterFull(
   const base = await resolveBaseUrl(source);
   const res = await fetch(
     `${base}/api/v1/novels/${encodeURIComponent(novelId)}/chapters/${chapterNum}?format=translated`,
-    { headers: { Accept: 'application/json, text/plain' } },
+    { headers: { Accept: 'application/json, text/plain' }, signal: AbortSignal.timeout(30000) },
   );
   if (!res.ok) throw new Error(`HTTP ${res.status} khi tải chương ${chapterNum}`);
   const text = await res.text();
@@ -54,6 +54,8 @@ async function fetchChapterFull(
       /* text thuần — giữ nguyên */
     }
   }
+  // Chương rỗng coi như lỗi: nếu lưu vào DB thì lần sau sẽ bị bỏ qua vĩnh viễn
+  if (!content.trim()) throw new Error(`Chương ${chapterNum} rỗng`);
   return { title, content };
 }
 
@@ -161,6 +163,26 @@ async function syncChapterRange(
 
 /* ---------------- 1. Đồng bộ danh sách (metadata) ---------------- */
 
+/** Đọc toàn bộ dòng synced_novels của 1 nguồn (phân trang, vượt giới hạn 1000 dòng của Supabase). */
+async function fetchAllSourceNovels<T>(sourceId: string, columns: string): Promise<T[]> {
+  const supabase = getSupabase();
+  const PAGE_SIZE = 1000;
+  const rows: T[] = [];
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const { data, error } = await supabase
+      .from('synced_novels')
+      .select(columns)
+      .eq('source_id', sourceId)
+      .order('id')
+      .range(from, from + PAGE_SIZE - 1);
+    if (error) throw error;
+    const batch = (data ?? []) as T[];
+    rows.push(...batch);
+    if (batch.length < PAGE_SIZE) break;
+  }
+  return rows;
+}
+
 export interface NovelListSyncResult {
   total: number;
   added: number;
@@ -171,11 +193,8 @@ export interface NovelListSyncResult {
 export async function syncNovelList(source: ApiSourceRow): Promise<NovelListSyncResult> {
   const supabase = getSupabase();
   const list = await fetchNovels(source);
-  const { data: existing } = await supabase
-    .from('synced_novels')
-    .select('id')
-    .eq('source_id', source.id);
-  const existingIds = new Set(((existing ?? []) as { id: string }[]).map((r) => r.id));
+  const existing = await fetchAllSourceNovels<{ id: string }>(source.id, 'id');
+  const existingIds = new Set(existing.map((r) => r.id));
   let added = 0;
   let updated = 0;
   const failed: string[] = [];
@@ -276,21 +295,14 @@ export async function checkUpdates(source: ApiSourceRow): Promise<CheckUpdatesRe
   if (source.id === 'manual') return { newNovels: [], updated: [], failed: [] };
   const supabase = getSupabase();
   const list = await fetchNovels(source);
-  const { data: rows } = await supabase
-    .from('synced_novels')
-    .select('id,api_id,title,translated_count,chapters_count')
-    .eq('source_id', source.id);
-  const byApiId = new Map(
-    (
-      (rows ?? []) as {
-        id: string;
-        api_id: string;
-        title: string;
-        translated_count: number;
-        chapters_count: number;
-      }[]
-    ).map((r) => [r.api_id, r]),
-  );
+  const rows = await fetchAllSourceNovels<{
+    id: string;
+    api_id: string;
+    title: string;
+    translated_count: number;
+    chapters_count: number;
+  }>(source.id, 'id,api_id,title,translated_count,chapters_count');
+  const byApiId = new Map(rows.map((r) => [r.api_id, r]));
   const newNovels: string[] = [];
   const updated: NovelUpdate[] = [];
   const failed: string[] = [];

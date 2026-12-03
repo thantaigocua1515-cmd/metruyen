@@ -290,3 +290,25 @@ web tự động.
   code worker + hướng dẫn từng bước trong `cloudflare-worker/` (`worker.js`, `HUONG-DAN.md`).
 - Cấu hình Worker URL + Secret trong tab 🖼️ Thumbnails → mục ☁️ Cloudflare Workers AI
   (lưu ở bảng `cloudflare_config`, chỉ admin). Chạy migration SQL `cloudflare_config` một lần.
+
+## 11. API dịch scode.pw ⚡
+
+Ngoài Gemini, admin có thể dịch bằng API riêng `https://scode.pw/v1/chat/completions`
+(định dạng OpenAI, model mặc định `gpt-6.1-sol`).
+
+**Cài đặt (làm 1 lần):**
+
+1. Chạy file [`supabase/migration-scode.sql`](supabase/migration-scode.sql) trong Supabase SQL Editor
+   (tạo bảng `scode_config`, chỉ admin đọc/ghi).
+2. Supabase Dashboard → **Edge Functions** → **Create a new function** → tên `scode-translate`
+   → dán toàn bộ `supabase/functions/scode-translate/index.ts` → **Deploy**, rồi tắt **Verify JWT**
+   (hàm tự kiểm tra quyền admin).
+3. Tạo project key (`cw_...`) tại scode.pw/admin.
+4. Vào web → **Quản trị → 🤖 Gemini → mục ⚡ API dịch scode.pw**: dán key → **Lưu & kiểm tra kết nối**.
+
+**Cách dùng:** trong các ô chọn model (tab Gemini, Nhập truyện, Chương) chọn **scode.pw**.
+Mỗi đoạn ≤ 6000 ký tự được gửi qua Edge Function; nếu scode.pw lỗi thì tự chuyển sang Gemini
+(khi có key Gemini). Nút "Dịch lại" của người đọc vẫn dùng Gemini.
+
+scode.pw không bật CORS và key phải giữ kín nên trình duyệt không gọi trực tiếp — mọi request
+đi qua Edge Function, chỉ tài khoản admin gọi được.

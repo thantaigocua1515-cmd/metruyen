@@ -1,5 +1,6 @@
 import { getSupabase } from './supabase';
 import { composeAICover, loadImage } from '../components/CoverGenerator';
+import { SCODE_MODEL_ID, getScodeConfig, scodeTranslateChunk } from './scode';
 
 /**
  * Dịch Trung → Việt bằng Gemini API, tự xoay vòng nhiều key và nhiều model khi lỗi/quota.
@@ -112,6 +113,7 @@ export function setPreferredGeminiModel(modelId: string): void {
 }
 
 export function getGeminiModelLabel(modelId: string): string {
+  if (modelId === SCODE_MODEL_ID) return 'scode.pw (API riêng)';
   const found = GEMINI_MODELS.find((m) => m.id === modelId);
   return found ? `${found.name} (${found.badge})` : modelId;
 }
@@ -205,6 +207,15 @@ export async function getActiveKeys(): Promise<GeminiKeyRow[]> {
 export async function fetchAvailableGeminiModels(): Promise<GeminiModelOption[]> {
   const base = [...GEMINI_MODELS];
   const known = new Set(base.map((m) => m.id));
+  const scode = await getScodeConfig();
+  if (scode?.enabled && scode.api_key.trim()) {
+    base.splice(1, 0, {
+      id: SCODE_MODEL_ID,
+      name: `scode.pw · ${scode.model}`,
+      badge: 'API riêng',
+      desc: 'Dịch qua API scode.pw (OpenAI-compatible) bằng key cấu hình ở tab Gemini; lỗi thì tự chuyển về Gemini.',
+    });
+  }
   try {
     const keys = await getActiveKeys();
     if (keys.length === 0) return base;
@@ -358,13 +369,15 @@ export async function translateText(
 ): Promise<string> {
   const src = text.trim();
   if (!src) throw new Error('Chưa có nội dung để dịch.');
+  const chosen = (opts?.model?.trim() || getPreferredGeminiModel()).trim();
+  const useScode = chosen === SCODE_MODEL_ID;
   const keys = await getActiveKeys();
-  if (keys.length === 0) {
+  if (keys.length === 0 && !useScode) {
     throw new Error('Chưa có Gemini API key nào đang bật. Vào Admin → 🤖 Gemini để thêm key.');
   }
   const prompt =
     opts?.stylePrompt && opts.stylePrompt.trim() ? opts.stylePrompt.trim() : TRANSLATE_PROMPT;
-  const modelCandidates = buildModelCandidates(opts?.model);
+  const modelCandidates = buildModelCandidates(useScode ? 'auto' : chosen);
   const chunks = chunkText(src);
   const out: string[] = [];
   for (let i = 0; i < chunks.length; i++) {
@@ -372,7 +385,16 @@ export async function translateText(
     let usedModel = modelCandidates[0];
     let lastErr: unknown = null;
 
-    outer: for (const modelId of modelCandidates) {
+    if (useScode) {
+      try {
+        translated = await scodeTranslateChunk(chunks[i], prompt);
+        usedModel = SCODE_MODEL_ID;
+      } catch (e) {
+        lastErr = e; // scode lỗi → thử Gemini bên dưới (nếu có key)
+      }
+    }
+
+    if (translated === null) outer: for (const modelId of modelCandidates) {
       for (let a = 0; a < keys.length; a++) {
         const k = keys[(i + a) % keys.length];
         try {
@@ -388,7 +410,9 @@ export async function translateText(
     if (translated === null) {
       throw new Error(
         `Dịch thất bại ở đoạn ${i + 1}/${chunks.length} (${errMsg(lastErr)}). ` +
-          'Tất cả key và model dự phòng đều lỗi hoặc hết quota — thử lại sau hoặc thêm key mới.',
+          (useScode && keys.length === 0
+            ? 'scode.pw lỗi và không có Gemini key dự phòng.'
+            : 'Tất cả key và model dự phòng đều lỗi hoặc hết quota — thử lại sau hoặc thêm key mới.'),
       );
     }
     out.push(translated);
