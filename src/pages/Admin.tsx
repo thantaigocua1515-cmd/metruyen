@@ -25,6 +25,13 @@ import {
   generateCloudflareCover,
   testCloudflareWorker,
 } from '../lib/cloudflare';
+import {
+  SCODE_DEFAULT_BASE_URL,
+  SCODE_DEFAULT_MODEL,
+  getScodeConfig,
+  saveScodeConfig,
+  testScode,
+} from '../lib/scode';
 import { uploadCover } from '../components/CoverGenerator';
 import ChapterManager from '../components/admin/ChapterManager';
 import GlossaryManager from '../components/admin/GlossaryManager';
@@ -1818,6 +1825,110 @@ function maskKey(k: string): string {
   return k.length > 7 ? `${k.slice(0, 7)}…` : '••••••';
 }
 
+function ScodeConfigCard({ onSaved }: { onSaved: () => void }) {
+  const [baseUrl, setBaseUrl] = useState(SCODE_DEFAULT_BASE_URL);
+  const [apiKey, setApiKey] = useState('');
+  const [model, setModel] = useState(SCODE_DEFAULT_MODEL);
+  const [enabled, setEnabled] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+
+  useEffect(() => {
+    void getScodeConfig().then((c) => {
+      if (!c) return;
+      setBaseUrl(c.base_url || SCODE_DEFAULT_BASE_URL);
+      setApiKey(c.api_key);
+      setModel(c.model || SCODE_DEFAULT_MODEL);
+      setEnabled(c.enabled);
+    });
+  }, []);
+
+  const save = async (): Promise<boolean> => {
+    if (!apiKey.trim()) {
+      setMsg('Nhập project key (cw_...) trước nhé.');
+      return false;
+    }
+    try {
+      await saveScodeConfig({ base_url: baseUrl, api_key: apiKey, model, enabled });
+      onSaved();
+      return true;
+    } catch (e) {
+      setMsg(`❌ ${e instanceof Error ? e.message : 'Lưu thất bại.'}`);
+      return false;
+    }
+  };
+
+  const run = async (withTest: boolean) => {
+    setBusy(true);
+    setMsg(withTest ? 'Đang lưu và gọi thử scode.pw...' : '');
+    try {
+      if (!(await save())) return;
+      if (!withTest) {
+        setMsg('✅ Đã lưu cấu hình.');
+        return;
+      }
+      const usedModel = await testScode();
+      setMsg(`✅ Kết nối scode.pw thành công (model ${usedModel}).`);
+    } catch (e) {
+      setMsg(`❌ ${e instanceof Error ? e.message : 'Kiểm tra thất bại.'}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className={card}>
+      <p className="font-bold text-slate-900 dark:text-slate-100">
+        ⚡ API dịch scode.pw{' '}
+        <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
+          (OpenAI-compatible — chọn "scode.pw" trong danh sách model để dùng)
+        </span>
+      </p>
+      <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+        Tạo project key tại scode.pw/admin. Key lưu ở bảng scode_config (chỉ admin) và chỉ được
+        gọi từ Edge Function scode-translate, không lộ ra trình duyệt người đọc.
+      </p>
+      <div className="mt-2 space-y-2">
+        <input
+          value={apiKey}
+          onChange={(e) => setApiKey(e.target.value)}
+          placeholder="Project key (cw_...)"
+          type="password"
+          autoComplete="off"
+          className={inputCls}
+        />
+        <div className="grid gap-2 sm:grid-cols-2">
+          <input
+            value={baseUrl}
+            onChange={(e) => setBaseUrl(e.target.value)}
+            placeholder={SCODE_DEFAULT_BASE_URL}
+            className={inputCls}
+          />
+          <input
+            value={model}
+            onChange={(e) => setModel(e.target.value)}
+            placeholder={SCODE_DEFAULT_MODEL}
+            className={inputCls}
+          />
+        </div>
+        <label className="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300">
+          <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+          Bật API scode.pw
+        </label>
+        <div className="flex gap-2">
+          <button onClick={() => void run(false)} disabled={busy} className={btnPrimary}>
+            Lưu
+          </button>
+          <button onClick={() => void run(true)} disabled={busy} className={btnGhost}>
+            {busy ? '...' : 'Lưu & kiểm tra kết nối'}
+          </button>
+        </div>
+        {msg && <p className="text-xs text-slate-600 dark:text-slate-400">{msg}</p>}
+      </div>
+    </div>
+  );
+}
+
 function GeminiTab() {
   const [keys, setKeys] = useState<GeminiKeyRow[]>([]);
   const [label, setLabel] = useState('');
@@ -1961,6 +2072,7 @@ function GeminiTab() {
 
   return (
     <div className="space-y-4">
+      <ScodeConfigCard onSaved={() => void fetchAvailableGeminiModels().then(setModels)} />
       <div className={card}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -1982,7 +2094,11 @@ function GeminiTab() {
             </button>
             <button
               onClick={() => void handleTestTranslateModel()}
-              disabled={testingModel || keys.filter((k) => k.is_active).length === 0}
+              disabled={
+                testingModel ||
+                (!(selectedModel === 'scode' && models.some((m) => m.id === 'scode')) &&
+                  keys.filter((k) => k.is_active).length === 0)
+              }
               className={btnPrimary}
             >
               {testingModel ? '⏳ Đang dịch thử...' : '🧪 Dịch thử 1 câu'}
